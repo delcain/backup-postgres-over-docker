@@ -30,12 +30,29 @@ python postgres_backup.py
 #### Usando Shell Script:
 
 ```bash
-sh backup.sh
+bash backup.sh
 ```
+
+O script termina com código **0** se todos os backups deram certo e **1** se qualquer um falhou
+(ou se nenhum banco foi encontrado), então o cron consegue detectar falhas.
+
+### Como funciona
+
+- Cada banco vira um arquivo `<container>_<banco>_<AAAAMMDDHHMM>.dump` no formato custom do `pg_dump` (`-Fc`), já comprimido.
+- O dump é gravado primeiro em `.dump.tmp`, verificado com `pg_restore --list` e só então renomeado. Arquivos incompletos nunca ficam com o nome final.
+- Containers cuja imagem tem "postgres" no nome mas não têm `pg_dump` (ex.: PostgREST, exporters) são ignorados.
+- Rotação: apaga backups com mais de `BACKUP_DAYS_TO_KEEP` dias, mas **sempre mantém os `BACKUP_MIN_KEEP` mais recentes de cada banco**, mesmo que os backups novos estejam falhando. Arquivos fora do padrão de nome nunca são apagados.
 
 ## Personalização
 
-- Edite o script `postgres_backup.py` para alterar o diretório de destino do backup ou adicionar funcionalidades extras.
+Variáveis de ambiente (opcionais):
+
+| Variável | Padrão | Descrição |
+|---|---|---|
+| `BACKUP_DIR` | `/mnt/storage/backups` | Pasta de destino |
+| `BACKUP_DAYS_TO_KEEP` | `30` | Dias de retenção |
+| `BACKUP_MIN_KEEP` | `3` | Backups mínimos mantidos por banco |
+
 - O script pode ser agendado via cron no Linux para backups automáticos.
 
 ## Exemplo de agendamento (Linux)
@@ -43,8 +60,23 @@ sh backup.sh
 Utilize o cron para agendar execuções automáticas do script:
 
 ```bash
-0 2 * * * /usr/bin/python /caminho/para/postgres_backup.py
+MAILTO=voce@exemplo.com
+0 2 * * * flock -n /tmp/postgres_backup.lock /caminho/para/backup.sh >> /var/log/postgres_backup.log 2>&1 || echo "Backup Postgres FALHOU, veja /var/log/postgres_backup.log"
 ```
+
+## Como restaurar
+
+```bash
+# Cria o banco de destino e restaura o dump dentro do container
+docker exec <container> createdb -U postgres <banco_novo>
+docker exec -i <container> pg_restore -U postgres --no-owner -d <banco_novo> < arquivo.dump
+
+# Restaurar só uma tabela
+docker exec -i <container> pg_restore -U postgres --no-owner -d <banco_novo> -t <tabela> < arquivo.dump
+```
+
+Backups antigos em `.sql.gz` (formato anterior) são restaurados com:
+`gunzip -c arquivo.sql.gz | docker exec -i <container> psql -U postgres -d <banco>`
 
 ## Licença
 
