@@ -3,49 +3,61 @@
 Este projeto contém scripts para realizar backups automatizados de bancos de dados PostgreSQL executando em containers Docker.
 Os scripts localizam automaticamente todos os containers Docker rodando PostgreSQL e realizam o backup de todos os bancos possíveis.
 
-## Arquivos
+## Instalação
 
-- `postgres_backup.py`: Script principal em Python para realizar o backup dos bancos de dados PostgreSQL em containers Docker.
-- `backup.sh`: Script shell para automatizar o processo de backup em ambientes Linux/macOS.
-- `requirements.txt`: Lista de dependências Python necessárias para executar o script.
-
-## Como usar
-
-### 1. Instale as dependências
+Requisitos: Linux com systemd e Docker. O instalador cuida do Python e das dependências.
 
 ```bash
-pip install -r requirements.txt
+git clone git@github.com:delcain/backup-postgres-over-docker.git
+cd backup-postgres-over-docker
+sudo bash install.sh
 ```
 
-### 2. Execute o script de backup
+Isso cria o ambiente virtual, gera a configuração em `/etc/postgres-backup.conf` e agenda o
+backup diário às 02:00 com um timer do systemd. Se a máquina estiver desligada no horário,
+o backup roda assim que ela ligar.
 
-O script irá localizar automaticamente todos os containers Docker rodando PostgreSQL e realizar o backup de todos os bancos de dados disponíveis.
-
-#### Usando Python:
+Para escolher outro horário ou valores iniciais da configuração:
 
 ```bash
-python postgres_backup.py
+sudo BACKUP_SCHEDULE="*-*-* 03:30:00" BACKUP_DIR=/dados/backups bash install.sh
 ```
 
-#### Usando Shell Script:
+O horário usa o formato `OnCalendar` do systemd (teste com `systemd-analyze calendar "..."`).
+
+### Atualizar
 
 ```bash
-bash backup.sh
+git pull
+sudo bash install.sh
 ```
 
-O script termina com código **0** se todos os backups deram certo e **1** se qualquer um falhou
-(ou se nenhum banco foi encontrado), então o cron consegue detectar falhas.
+A configuração existente é mantida.
 
-### Como funciona
+### Desinstalar
 
-- Cada banco vira um arquivo `<container>_<banco>_<AAAAMMDDHHMM>.dump` no formato custom do `pg_dump` (`-Fc`), já comprimido.
-- O dump é gravado primeiro em `.dump.tmp`, verificado com `pg_restore --list` e só então renomeado. Arquivos incompletos nunca ficam com o nome final.
-- Containers cuja imagem tem "postgres" no nome mas não têm `pg_dump` (ex.: PostgREST, exporters) são ignorados.
-- Rotação: apaga backups com mais de `BACKUP_DAYS_TO_KEEP` dias, mas **sempre mantém os `BACKUP_MIN_KEEP` mais recentes de cada banco**, mesmo que os backups novos estejam falhando. Arquivos fora do padrão de nome nunca são apagados.
+```bash
+sudo bash install.sh --uninstall
+```
 
-## Personalização
+Remove o timer e o serviço; os backups e a configuração ficam.
 
-Variáveis de ambiente (opcionais):
+## Uso no dia a dia
+
+```bash
+sudo systemctl start postgres-backup.service     # rodar um backup agora
+sudo journalctl -u postgres-backup.service -e    # ver logs
+systemctl status postgres-backup.service         # resultado da última execução
+systemctl list-timers postgres-backup.timer      # próxima execução
+```
+
+Também dá para rodar direto com `sudo bash backup.sh`. O script termina com código **0** se
+todos os backups deram certo e **1** se qualquer um falhou (ou se nenhum banco foi encontrado);
+no systemd, uma falha aparece como `failed` no `systemctl status`.
+
+## Configuração
+
+Edite `/etc/postgres-backup.conf`. Ele é lido a cada execução, sem precisar reinstalar.
 
 | Variável | Padrão | Descrição |
 |---|---|---|
@@ -53,16 +65,19 @@ Variáveis de ambiente (opcionais):
 | `BACKUP_DAYS_TO_KEEP` | `30` | Dias de retenção |
 | `BACKUP_MIN_KEEP` | `3` | Backups mínimos mantidos por banco |
 
-- O script pode ser agendado via cron no Linux para backups automáticos.
+## Como funciona
 
-## Exemplo de agendamento (Linux)
+- Cada banco vira um arquivo `<container>_<banco>_<AAAAMMDDHHMM>.dump` no formato custom do `pg_dump` (`-Fc`), já comprimido.
+- O dump é gravado primeiro em `.dump.tmp`, verificado com `pg_restore --list` e só então renomeado. Arquivos incompletos nunca ficam com o nome final.
+- Containers cuja imagem tem "postgres" no nome mas não têm `pg_dump` (ex.: PostgREST, exporters) são ignorados.
+- Rotação: apaga backups com mais de `BACKUP_DAYS_TO_KEEP` dias, mas **sempre mantém os `BACKUP_MIN_KEEP` mais recentes de cada banco**, mesmo que os backups novos estejam falhando. Arquivos fora do padrão de nome nunca são apagados.
 
-Utilize o cron para agendar execuções automáticas do script:
+## Arquivos
 
-```bash
-MAILTO=voce@exemplo.com
-0 2 * * * flock -n /tmp/postgres_backup.lock /caminho/para/backup.sh >> /var/log/postgres_backup.log 2>&1 || echo "Backup Postgres FALHOU, veja /var/log/postgres_backup.log"
-```
+- `install.sh`: instalador (venv, configuração e timer do systemd).
+- `backup.sh`: carrega a configuração, ativa o venv e roda o backup.
+- `postgres_backup.py`: script principal.
+- `requirements.txt`: dependências Python.
 
 ## Como restaurar
 
